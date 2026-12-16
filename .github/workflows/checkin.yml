@@ -21,7 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      # 心跳步骤需要往仓库提交时间戳文件；GitHub 在仓库 60 天无任何提交时会自动禁用 schedule。
+      contents: write
 
     steps:
       - name: 拉取代码
@@ -62,3 +63,23 @@ jobs:
           echo '```json' >> $GITHUB_STEP_SUMMARY
           python scripts/main.py status >> $GITHUB_STEP_SUMMARY 2>&1 || true
           echo '```' >> $GITHUB_STEP_SUMMARY
+
+      # 心跳提交：GitHub 会在仓库 60 天没有任何提交时自动禁用 schedule（定时任务自身的运行不算活动），
+      # 所以每次运行都提交一次 .heartbeat 时间戳，让仓库活动计数持续归零。
+      # 用 always() 保证即使签到失败（如 token 过期）也照常提交，避免工作流被再次禁用。
+      - name: 心跳提交（保持仓库活跃，防止定时任务被自动禁用）
+        if: always()
+        env:
+          TZ: Asia/Shanghai
+        run: |
+          set -e
+          printf 'last_run=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > .heartbeat
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .heartbeat
+          if git diff --cached --quiet; then
+            echo '心跳文件无变化，跳过提交'
+            exit 0
+          fi
+          git commit -m "chore(heartbeat): $(date '+%Y-%m-%d %H:%M')"
+          git push
